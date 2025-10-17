@@ -7,17 +7,15 @@ from sklearn.pipeline import Pipeline
 from datasets import load_dataset
 import requests
 import json
-
 class EnhancedInsuranceBot:
     def __init__(self):
         self.dataset = self.load_insurance_dataset()
         self.model = None
         self.train_ml_model()
-    
     def load_insurance_dataset(self):
         """Load insurance dataset"""
         try:
-            # Try to load real dataset, fallback to comprehensive data
+            
             return self.create_comprehensive_insurance_data()
         except:
             return self.create_comprehensive_insurance_data()
@@ -67,14 +65,13 @@ class EnhancedInsuranceBot:
                 ('classifier', MultinomialNB())
             ])
             self.model.fit(X, y)
-            st.success("✅ ML Model Ready!")
+            st.success(" ML Model Ready!")
         except Exception as e:
             st.error(f"Training failed: {e}")
     
     def get_generative_response(self, user_input, intent):
         """Generate new responses using free AI API"""
         try:
-            # Using Hugging Face Inference API (FREE)
             API_URL = "https://api-inference.huggingface.co/models/microsoft/DialoGPT-medium"
             headers = {"Authorization": "Bearer hf_your_token_here"}  # Free token from huggingface.co
             
@@ -100,7 +97,7 @@ class EnhancedInsuranceBot:
                 if isinstance(result, list) and len(result) > 0:
                     return result[0]['generated_text'].split('Agent: ')[-1]
             
-            # Fallback if API fails
+           
             return self.get_smart_fallback(intent, user_input)
             
         except Exception as e:
@@ -120,18 +117,18 @@ class EnhancedInsuranceBot:
     
     def get_response(self, user_input):
         """Main response function with ML + Generative AI"""
-        # Step 1: ML intent detection
+        
         intent, confidence = self.predict_intent(user_input)
         
-        # Step 2: Check if we have a good dataset match
+        
         dataset_response = self.find_dataset_response(intent, user_input)
         
-        # Step 3: Decide whether to use dataset or generate new response
+        
         if confidence > 0.7 and dataset_response:
-            # High confidence - use dataset response
+            
             return dataset_response, intent, confidence, "dataset"
         else:
-            # Low confidence or no good match - generate new response
+            
             generative_response = self.get_generative_response(user_input, intent)
             return generative_response, intent, confidence, "generated"
     
@@ -154,25 +151,17 @@ class EnhancedInsuranceBot:
             return matches.iloc[0]['agent_response']
         return None
 
-# Streamlit UI
 def main():
     st.set_page_config(page_title="AI Insurance Assistant", page_icon="🏥")
-    
     st.title("🏥 Smart Insurance Assistant")
     st.markdown("**ML + Generative AI - Answers ANY Insurance Question**")
-    
-    # Initialize bot
     if 'smart_bot' not in st.session_state:
         st.session_state.smart_bot = EnhancedInsuranceBot()
-    
     if 'messages' not in st.session_state:
         st.session_state.messages = [
             {"role": "assistant", "content": "Hello! I can help with ANY insurance question - from claims to policies to billing. What would you like to know?"}
         ]
-    
-    # Test creative questions
     st.subheader("🧠 Test Creative Questions")
-    
     creative_questions = [
         "What if I have an accident while traveling abroad?",
         "How does insurance work for a home-based business?",
@@ -180,41 +169,29 @@ def main():
         "What's the difference between comprehensive and collision coverage?",
         "How do insurance deductibles actually work?"
     ]
-    
     cols = st.columns(3)
     for i, question in enumerate(creative_questions):
         with cols[i % 3]:
             if st.button(question, use_container_width=True, key=f"creative_{i}"):
                 st.session_state.user_input = question
-    
-    # Chat interface
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
-    
     if prompt := st.chat_input("Ask ANY insurance question..."):
         st.session_state.messages.append({"role": "user", "content": prompt})
-        
         with st.chat_message("user"):
             st.markdown(prompt)
-        
         with st.chat_message("assistant"):
-            with st.spinner("🤔 Thinking..."):
+            with st.spinner(" Thinking..."):
                 response, intent, confidence, source = st.session_state.smart_bot.get_response(prompt)
-            
             st.markdown(response)
             st.markdown("---")
-            
-            # Show response source
             if source == "dataset":
-                st.caption(f"📚 Using trained response | Intent: {intent} | Confidence: {confidence}")
+                st.caption(f" Using trained response | Intent: {intent} | Confidence: {confidence}")
             else:
-                st.caption(f"✨ Generated new response | Intent: {intent} | Confidence: {confidence}")
-            
+                st.caption(f" Generated new response | Intent: {intent} | Confidence: {confidence}")
             if source == "generated":
-                st.success("🎯 AI-Generated Answer (Not from dataset)")
-        
+                st.success(" AI-Generated Answer (Not from dataset)")
         st.session_state.messages.append({"role": "assistant", "content": response})
-
 if __name__ == "__main__":
     main()
