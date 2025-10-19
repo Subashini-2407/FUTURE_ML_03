@@ -5,16 +5,12 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
 import os
-
-# ============= PAGE CONFIGURATION =============
 st.set_page_config(
     page_title="Support Bot",
     layout="wide",
     initial_sidebar_state="collapsed",
     menu_items=None
 )
-
-# ============= CUSTOM CSS STYLING =============
 st.markdown("""
     <style>
         * {
