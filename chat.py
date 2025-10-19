@@ -4,260 +4,230 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
-import requests
-import json
-from datetime import datetime
 import os
 
 # ============= CONFIGURATION =============
 class Config:
-    # CSV Dataset Path - CHANGE THIS TO YOUR CSV FILE
     CSV_FILE_PATH = "customer_support_dataset.csv"
-    
-    # Optional: HuggingFace Token for generative AI
-    HUGGINGFACE_TOKEN = None  # Set from Streamlit Secrets in production
 
 # ============= CHATBOT CLASS =============
-class EnhancedSupportBot:
+class SupportBot:
     def __init__(self):
         self.dataset = self.load_dataset()
         self.model = None
-        self.train_ml_model()
-        self.conversation_history = []
+        if self.dataset is not None and len(self.dataset) > 0:
+            self.train_ml_model()
     
     def load_dataset(self):
-        """Load CSV dataset with error handling"""
+        """Load CSV dataset"""
         try:
-            # Try to load from CSV file
             if os.path.exists(Config.CSV_FILE_PATH):
                 df = pd.read_csv(Config.CSV_FILE_PATH)
-                st.success(f"✅ Loaded {len(df)} records from {Config.CSV_FILE_PATH}")
                 return df
             else:
-                st.warning(f"⚠️ CSV file not found at {Config.CSV_FILE_PATH}")
-                st.info("Using default dataset instead. Upload your CSV to use custom data.")
-                return self.create_default_dataset()
+                return None
         except Exception as e:
-            st.error(f"❌ Error loading CSV: {e}")
-            st.info("Using default dataset instead.")
-            return self.create_default_dataset()
-    
-    def create_default_dataset(self):
-        """Create default dataset if CSV not found"""
-        data = {
-            'customer_message': [
-                "What's the status of my order?",
-                "How to return an item?",
-                "What's the shipping cost?",
-                "Cancel my order",
-                "Track my package",
-                "What's your refund policy?",
-                "How do I contact support?",
-                "Product arrived damaged",
-                "Can I change my address?",
-                "Payment not going through"
-            ],
-            'intent': [
-                'order_status', 'returns', 'shipping', 'cancel_order',
-                'order_status', 'refund_policy', 'contact', 'complaint',
-                'order_update', 'billing'
-            ],
-            'agent_response': [
-                "Your order is being processed. Check your tracking number.",
-                "Returns accepted within 30 days. Start your return here.",
-                "Standard: $5.99 | Express: $12.99 | Free over $50",
-                "I can help cancel your order. Provide your order number.",
-                "Track using the tracking number sent to your email.",
-                "30-day money-back guarantee applies.",
-                "Contact us at support@company.com or 1-800-SUPPORT",
-                "We're sorry! Send photos and we'll send a replacement.",
-                "Address changes possible before shipping.",
-                "Try a different payment method or contact your bank."
-            ]
-        }
-        return pd.DataFrame(data)
+            return None
     
     def train_ml_model(self):
-        """Train ML model with proper error handling"""
+        """Train ML model"""
         try:
             if self.dataset is None or len(self.dataset) == 0:
-                st.error("❌ No data to train model")
                 return
             
-            # Check required columns
-            required_cols = ['customer_message', 'intent', 'agent_response']
-            missing = [col for col in required_cols if col not in self.dataset.columns]
+            # Check for customer_message column (flexible naming)
+            msg_col = None
+            for col in self.dataset.columns:
+                if 'customer' in col.lower() or 'message' in col.lower() or 'question' in col.lower():
+                    msg_col = col
+                    break
             
-            if missing:
-                st.error(f"❌ CSV missing columns: {missing}")
-                st.info(f"Your CSV must have: {required_cols}")
+            if msg_col is None:
                 return
             
-            X = self.dataset['customer_message'].values
-            y = self.dataset['intent'].values
+            X = self.dataset[msg_col].values
+            
+            # Check for intent column
+            intent_col = None
+            for col in self.dataset.columns:
+                if 'intent' in col.lower() or 'category' in col.lower():
+                    intent_col = col
+                    break
+            
+            if intent_col is None:
+                return
+            
+            y = self.dataset[intent_col].values
             
             self.model = Pipeline([
                 ('tfidf', TfidfVectorizer(max_features=500, stop_words='english')),
                 ('classifier', MultinomialNB())
             ])
             self.model.fit(X, y)
-            st.success("✅ ML Model Trained Successfully!")
             
         except Exception as e:
-            st.error(f"❌ Training failed: {e}")
+            pass
     
     def predict_intent(self, user_input):
         """Predict intent with confidence"""
         if self.model is None:
-            return "general", 0.0
+            return None, 0.0
         
         try:
             intent = self.model.predict([user_input])[0]
             confidence = np.max(self.model.predict_proba([user_input]))
             return intent, round(confidence, 3)
         except:
-            return "general", 0.0
+            return None, 0.0
     
     def find_dataset_response(self, intent):
-        """Find response from dataset"""
-        matches = self.dataset[self.dataset['intent'] == intent]
-        if not matches.empty:
-            return matches.iloc[0]['agent_response']
-        return None
-    
-    def get_smart_fallback(self, intent, user_input):
-        """Smart fallback responses"""
-        fallbacks = {
-            'order_status': "I can check your order status. Please provide your order number.",
-            'returns': "Our 30-day return policy allows most items. What would you like to return?",
-            'shipping': "We offer standard and express shipping. What's your location?",
-            'billing': "I can help with billing issues. What's the problem?",
-            'contact': "You can reach us at support@company.com or call 1-800-SUPPORT",
-            'complaint': "We're sorry to hear that! Tell me more and we'll make it right.",
-        }
-        return fallbacks.get(intent, "I'd be happy to help! Could you provide more details?")
-    
-    def get_generative_response(self, user_input, intent):
-        """Generate response using HuggingFace API (optional)"""
+        """Find response from dataset based on intent"""
+        if self.dataset is None or intent is None:
+            return None
+        
         try:
-            if not Config.HUGGINGFACE_TOKEN:
+            # Find intent column
+            intent_col = None
+            for col in self.dataset.columns:
+                if 'intent' in col.lower() or 'category' in col.lower():
+                    intent_col = col
+                    break
+            
+            if intent_col is None:
                 return None
             
-            API_URL = "https://api-inference.huggingface.co/models/microsoft/DialoGPT-medium"
-            headers = {"Authorization": f"Bearer {Config.HUGGINGFACE_TOKEN}"}
+            matches = self.dataset[self.dataset[intent_col] == intent]
             
-            prompt = f"""As a customer support agent, respond to: {user_input}
-            Keep response under 100 words."""
-            
-            payload = {
-                "inputs": prompt,
-                "parameters": {
-                    "max_new_tokens": 100,
-                    "temperature": 0.7,
-                    "do_sample": True
-                }
-            }
-            
-            response = requests.post(API_URL, headers=headers, json=payload, timeout=5)
-            
-            if response.status_code == 200:
-                result = response.json()
-                if isinstance(result, list) and len(result) > 0:
-                    return result[0].get('generated_text', None)
-            
-            return None
-        except:
-            return None
+            if not matches.empty:
+                # Find agent_response column
+                response_col = None
+                for col in self.dataset.columns:
+                    if 'agent' in col.lower() or 'response' in col.lower():
+                        response_col = col
+                        break
+                
+                if response_col:
+                    return matches.iloc[0][response_col]
+        
+        except Exception as e:
+            pass
+        
+        return None
     
     def get_response(self, user_input):
-        """Main response function"""
-        # Step 1: Predict intent
+        """Get response - from dataset if available, creative if not"""
         intent, confidence = self.predict_intent(user_input)
         
-        # Step 2: Try to find dataset response
-        dataset_response = self.find_dataset_response(intent)
+        # Try to find exact response from dataset
+        if confidence > 0.5:
+            dataset_response = self.find_dataset_response(intent)
+            if dataset_response:
+                return dataset_response, intent, confidence, "dataset"
         
-        # Step 3: Decide response source
-        if confidence > 0.6 and dataset_response:
-            response = dataset_response
-            source = "dataset"
+        # If no dataset match, generate creative response (like ChatGPT)
+        creative_response = self.generate_creative_response(user_input, intent)
+        return creative_response, intent, confidence, "creative"
+    
+    def generate_creative_response(self, user_input, intent):
+        """Generate creative, conversational response like ChatGPT"""
+        lower_input = user_input.lower()
+        
+        # Order-related questions
+        if any(word in lower_input for word in ['order', 'purchase', 'buy', 'where', 'status']):
+            return "I'd be happy to help you with your order! To track your package or get specific details, could you share your order number? Once I have that, I can provide you with the most up-to-date information about your delivery status, expected arrival date, and any other details you need."
+        
+        # Return/Refund questions
+        elif any(word in lower_input for word in ['return', 'refund', 'send back', 'exchange', 'wrong size']):
+            return "No problem at all! We make returns easy. Our standard policy allows returns within 30 days of purchase for unused items. If you'd like to initiate a return or discuss your specific situation, I can guide you through the process. What exactly would you like to do - return, exchange, or get a refund?"
+        
+        # Shipping/Delivery questions
+        elif any(word in lower_input for word in ['shipping', 'delivery', 'track', 'package', 'arrived', 'delivered']):
+            return "I can definitely help with shipping questions! We offer multiple shipping options depending on your needs and location. If you're tracking a specific package, just provide your order number and I'll give you the latest updates. What would you like to know about shipping?"
+        
+        # Payment/Billing issues
+        elif any(word in lower_input for word in ['price', 'cost', 'charge', 'pay', 'billing', 'invoice', 'charged twice', 'payment declined']):
+            return "I understand billing questions can be concerning. Let me help clarify things for you. Whether it's about pricing, payment methods, invoice information, or a billing issue, I'm here to assist. Could you tell me more specifically what's going on?"
+        
+        # Account/Technical issues
+        elif any(word in lower_input for word in ['account', 'password', 'login', 'email', 'sign up', 'reset', 'verify']):
+            return "Technical account issues can be frustrating! I can help you with account access, password resets, email verification, and more. What's the issue you're experiencing? Is it a login problem, password reset, or something else?"
+        
+        # Discounts/Offers/Pricing
+        elif any(word in lower_input for word in ['discount', 'coupon', 'code', 'promo', 'sale', 'offer', 'student']):
+            return "Great question about discounts and offers! We have various promotions running, and we also offer discounts for students, bulk orders, and loyal customers. If you have a specific coupon code or want to know about current offers, I can help you figure out how to apply them or what deals are available."
+        
+        # Product-related
+        elif any(word in lower_input for word in ['product', 'item', 'damaged', 'defective', 'broken', 'not working', 'quality']):
+            return "I'm sorry to hear you're having an issue with your product. We take quality seriously and want to make things right. Could you describe what's happening? Whether it's damaged, defective, or not working as expected, we have solutions available to resolve this for you."
+        
+        # Shipping options/costs
+        elif any(word in lower_input for word in ['how much', 'how long', 'express', 'standard', 'international']):
+            return "I'd be glad to break down the shipping details for you! We offer several shipping options with different speeds and price points. If you let me know where you're shipping to and how quickly you need it, I can give you specific information about rates and delivery times."
+        
+        # General/Contact support
+        elif any(word in lower_input for word in ['help', 'support', 'contact', 'speak', 'agent', 'representative']):
+            return "Absolutely, I'm here to help! If you need to speak with someone from our support team directly, we're available through multiple channels. You can call us at 1-800-HELP-NOW (Mon-Fri 9AM-6PM EST), email support@company.com, or use our live chat. What can I assist you with right now?"
+        
+        # Default - engage conversationally
         else:
-            # Try generative AI if available
-            gpt_response = self.get_generative_response(user_input, intent)
-            if gpt_response:
-                response = gpt_response
-                source = "generative"
-            else:
-                response = self.get_smart_fallback(intent, user_input)
-                source = "fallback"
-        
-        # Store in history
-        self.conversation_history.append({
-            'timestamp': datetime.now(),
-            'user': user_input,
-            'bot': response,
-            'intent': intent,
-            'confidence': confidence,
-            'source': source
-        })
-        
-        return response, intent, confidence, source
+            return "That's a great question! I'm here to help with customer support inquiries. While that might not be something I have standard answers for, I'm happy to discuss it or point you in the right direction. Can you tell me a bit more about what you're looking for? That way I can better understand how to assist you."
     
     def get_faq(self):
         """Generate FAQ from dataset"""
+        if self.dataset is None or len(self.dataset) == 0:
+            return {}
+        
         faqs = {}
-        for intent in self.dataset['intent'].unique():
-            sample = self.dataset[self.dataset['intent'] == intent].iloc[0]
-            faqs[intent] = {
-                'question': sample['customer_message'],
-                'answer': sample['agent_response']
-            }
+        try:
+            # Find relevant columns
+            msg_col = None
+            for col in self.dataset.columns:
+                if 'customer' in col.lower() or 'message' in col.lower():
+                    msg_col = col
+                    break
+            
+            response_col = None
+            for col in self.dataset.columns:
+                if 'agent' in col.lower() or 'response' in col.lower():
+                    response_col = col
+                    break
+            
+            if msg_col and response_col:
+                # Take first 10 rows for FAQ
+                for idx, row in self.dataset.head(10).iterrows():
+                    faqs[f"Q{idx+1}"] = {
+                        'question': row[msg_col],
+                        'answer': row[response_col]
+                    }
+        except Exception as e:
+            pass
+        
         return faqs
-    
-    def get_analytics(self):
-        """Get conversation analytics"""
-        if not self.conversation_history:
-            return None
-        return pd.DataFrame(self.conversation_history)
 
 # ============= STREAMLIT UI =============
 def main():
     st.set_page_config(
-        page_title="🚀 AI Customer Support Bot",
+        page_title="Customer Support Bot",
         layout="wide",
-        initial_sidebar_state="expanded"
+        initial_sidebar_state="collapsed"
     )
     
     # Initialize session state
     if 'bot' not in st.session_state:
-        st.session_state.bot = EnhancedSupportBot()
+        st.session_state.bot = SupportBot()
     
     if 'messages' not in st.session_state:
         st.session_state.messages = [
-            {"role": "assistant", "content": "👋 Hello! I'm your AI Customer Support Assistant. How can I help you today?"}
+            {"role": "assistant", "content": "Hello! I'm your customer support assistant. How can I help you today?"}
         ]
     
-    # Sidebar
+    # Sidebar - minimal
     with st.sidebar:
-        st.header("⚙️ Configuration")
-        
-        page = st.radio("Choose Page:", [
-            "💬 Chat",
-            "❓ FAQ",
-            "📊 Analytics",
-            "📁 Upload CSV",
-            "ℹ️ About"
-        ])
-        
-        st.divider()
-        st.write("**Dataset Status:**")
-        st.write(f"- Records: {len(st.session_state.bot.dataset)}")
-        st.write(f"- Intents: {st.session_state.bot.dataset['intent'].nunique()}")
-        st.write(f"- Model: {'✅ Trained' if st.session_state.bot.model else '❌ Not trained'}")
+        page = st.radio("", ["Chat", "FAQ"])
     
     # ============= CHAT PAGE =============
-    if page == "💬 Chat":
-        st.title("💬 Customer Support Chat")
+    if page == "Chat":
+        st.title("Customer Support")
         
         # Display messages
         for message in st.session_state.messages:
@@ -275,170 +245,24 @@ def main():
             
             # Get bot response
             with st.chat_message("assistant"):
-                with st.spinner("🤔 Thinking..."):
-                    response, intent, confidence, source = st.session_state.bot.get_response(user_input)
-                
+                response, intent, confidence, source = st.session_state.bot.get_response(user_input)
                 st.markdown(response)
-                
-                # Show metadata
-                col1, col2, col3 = st.columns(3)
-                col1.metric("Confidence", f"{confidence*100:.1f}%")
-                col2.metric("Intent", intent)
-                col3.metric("Source", source.upper())
             
             # Add bot message
             st.session_state.messages.append({"role": "assistant", "content": response})
     
     # ============= FAQ PAGE =============
-    elif page == "❓ FAQ":
-        st.title("❓ Frequently Asked Questions")
+    elif page == "FAQ":
+        st.title("Frequently Asked Questions")
         
         faq = st.session_state.bot.get_faq()
         
         if faq:
-            for intent, content in faq.items():
-                with st.expander(f"**{intent.upper().replace('_', ' ')}**"):
-                    st.write(f"**Q:** {content['question']}")
-                    st.write(f"**A:** {content['answer']}")
+            for key, content in faq.items():
+                with st.expander(f"{content['question']}"):
+                    st.write(content['answer'])
         else:
-            st.info("No FAQs available")
-    
-    # ============= ANALYTICS PAGE =============
-    elif page == "📊 Analytics":
-        st.title("📊 Analytics Dashboard")
-        
-        analytics = st.session_state.bot.get_analytics()
-        
-        if analytics is not None and len(analytics) > 0:
-            col1, col2, col3 = st.columns(3)
-            col1.metric("Total Chats", len(analytics))
-            col2.metric("Avg Confidence", f"{analytics['confidence'].mean()*100:.1f}%")
-            col3.metric("Dataset Hit %", f"{(analytics['source']=='dataset').sum()/len(analytics)*100:.1f}%")
-            
-            st.divider()
-            
-            st.write("**Intent Distribution**")
-            st.bar_chart(analytics['intent'].value_counts())
-            
-            st.write("**Source Distribution**")
-            st.pie_chart(analytics['source'].value_counts())
-            
-            st.divider()
-            
-            st.write("**Full History**")
-            st.dataframe(analytics[['timestamp', 'user', 'intent', 'confidence', 'source']], use_container_width=True)
-            
-            # Export
-            csv = analytics.to_csv(index=False)
-            st.download_button("📥 Download CSV", csv, "analytics.csv", "text/csv")
-        else:
-            st.info("No conversations yet")
-    
-    # ============= UPLOAD CSV PAGE =============
-    elif page == "📁 Upload CSV":
-        st.title("📁 Upload Your Dataset")
-        
-        st.info("Upload your CSV file with columns: `customer_message`, `intent`, `agent_response`")
-        
-        uploaded_file = st.file_uploader("Choose CSV file", type=['csv'])
-        
-        if uploaded_file is not None:
-            try:
-                df = pd.read_csv(uploaded_file)
-                
-                st.success(f"✅ File loaded! {len(df)} rows")
-                
-                # Show preview
-                st.write("**Preview:**")
-                st.dataframe(df.head(), use_container_width=True)
-                
-                # Check columns
-                required_cols = ['customer_message', 'intent', 'agent_response']
-                if all(col in df.columns for col in required_cols):
-                    st.success("✅ All required columns found!")
-                    
-                    if st.button("Use This Dataset"):
-                        # Save the file
-                        df.to_csv(Config.CSV_FILE_PATH, index=False)
-                        st.success(f"✅ Dataset saved as {Config.CSV_FILE_PATH}")
-                        st.info("Refresh the page to reload the chatbot with new data")
-                else:
-                    st.error(f"❌ Missing columns: {set(required_cols) - set(df.columns)}")
-            
-            except Exception as e:
-                st.error(f"❌ Error: {e}")
-        
-        # Show example format
-        st.divider()
-        st.write("**Example CSV Format:**")
-        example_data = {
-            'customer_message': [
-                'Where is my order?',
-                'How to return?',
-                'Shipping cost?'
-            ],
-            'intent': ['order_status', 'returns', 'shipping'],
-            'agent_response': [
-                'Check your tracking number',
-                '30-day policy applies',
-                'Free over $50'
-            ]
-        }
-        st.dataframe(pd.DataFrame(example_data), use_container_width=True)
-        
-        # Download template
-        template_df = pd.DataFrame(example_data)
-        csv_template = template_df.to_csv(index=False)
-        st.download_button(
-            "📥 Download Template",
-            csv_template,
-            "template.csv",
-            "text/csv"
-        )
-    
-    # ============= ABOUT PAGE =============
-    elif page == "ℹ️ About":
-        st.title("ℹ️ About This Chatbot")
-        
-        st.markdown("""
-        ### 🚀 Features
-        - **ML-Powered NLP:** Intent recognition using scikit-learn
-        - **CSV-Based:** Load your own customer support Q&A data
-        - **Multi-Source Responses:** Dataset, generative AI, or smart fallback
-        - **Real-time Analytics:** Track all conversations
-        - **FAQ Generator:** Auto-generate FAQs from your data
-        - **Easy Deployment:** Ready for Streamlit Cloud, Heroku, AWS, etc.
-        
-        ### 🛠️ Technologies
-        - **Streamlit:** Web UI
-        - **scikit-learn:** Machine Learning
-        - **Pandas:** Data processing
-        - **HuggingFace:** Generative AI (optional)
-        
-        ### 📊 How It Works
-        1. Load CSV dataset with customer Q&A pairs
-        2. Train ML model to recognize intents
-        3. Match user queries to intents
-        4. Return appropriate responses
-        5. Track analytics and improve
-        
-        ### 🚀 Deploy to Production
-        
-        **Streamlit Cloud (FREE):**
-        - Push code to GitHub
-        - Connect to Streamlit Cloud
-        - Your app is live!
-        
-        **Heroku (Paid):**
-        - Create `requirements.txt`
-        - Create `Procfile`
-        - Deploy via `git push heroku main`
-        
-        ### 📝 Setup
-        1. Create `customer_support_dataset.csv` with your data
-        2. Upload via "📁 Upload CSV" page
-        3. Or run: `python streamlit run app.py`
-        """)
+            st.info("No FAQ data available. Please upload your CSV file.")
 
 if __name__ == "__main__":
     main()
